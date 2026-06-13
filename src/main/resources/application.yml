@@ -1,0 +1,55 @@
+server:
+  port: 8087
+
+spring:
+  application:
+    name: yugo-tracking
+  datasource:
+    url: ${DB_URL:jdbc:postgresql://localhost:5432/yugodb?currentSchema=yugo_tracking,public}
+    username: ${DB_USERNAME}
+    password: ${DB_PASSWORD}
+  jpa:
+    hibernate:
+      ddl-auto: validate
+    properties:
+      hibernate:
+        default_schema: yugo_tracking
+        dialect: org.hibernate.spatial.dialect.postgis.PostgisPG10Dialect
+  data:
+    redis:
+      host: ${REDIS_HOST:localhost}
+      port: ${REDIS_PORT:6379}
+      database: 4
+
+eureka:
+  client:
+    service-url:
+      defaultZone: http://${EUREKA_USER:eureka}:${EUREKA_PASSWORD:password}@${EUREKA_HOST:yugo-eureka}:8761/eureka/
+  instance:
+    prefer-ip-address: true
+    lease-renewal-interval-in-seconds: 10
+    lease-expiration-duration-in-seconds: 30
+
+yugo:
+  jwt:
+    secret: ${JWT_SECRET}
+  mqtt:
+    broker-url: ${MQTT_BROKER_URL:tcp://localhost:1883}
+    username: ${MQTT_USERNAME:}
+    password: ${MQTT_PASSWORD:}
+    client-id: yugo-tracking-${random.uuid}
+    topic-position: yugo/tracking/bus/+/position
+    topic-health: yugo/tracking/bus/+/health
+    qos: 1
+  tracking:
+    dwell:
+      radius-meters: 20
+      min-dwell-seconds: 15
+    stale-position-minutes: 10
+    baseline-min-samples: 10
+
+management:
+  endpoints:
+    web:
+      exposure:
+        include: health,info
