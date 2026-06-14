@@ -140,6 +140,9 @@ public class SegmentDetectionService {
         return R * 2 * Math.atan2(Math.sqrt(a), Math.sqrt(1-a));
     }
 
+    /** Admin: reset in-memory state for one bus (e.g. after service break or route change). */
+    public void clearStateForBus(String busId) { busStates.remove(busId); }
+
     /** Admin or scheduler can call this to reload stop cache after route changes. */
     public void clearStopCache() { stopCache.clear(); }
 }
