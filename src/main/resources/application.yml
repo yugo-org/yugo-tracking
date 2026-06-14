@@ -14,12 +14,19 @@ spring:
     properties:
       hibernate:
         default_schema: yugo_tracking
-        dialect: org.hibernate.spatial.dialect.postgis.PostgisPG10Dialect
   data:
     redis:
       host: ${REDIS_HOST:localhost}
       port: ${REDIS_PORT:6379}
       database: 4
+
+  flyway:
+    enabled: true
+    locations: classpath:db/migration
+    default-schema: yugo_tracking
+    schemas: yugo_tracking
+    table: flyway_schema_history
+    baseline-on-migrate: false
 
 eureka:
   client:

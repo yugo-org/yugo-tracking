@@ -19,7 +19,7 @@ public class SecurityConfig {
                 .sessionManagement(s -> s.sessionCreationPolicy(SessionCreationPolicy.STATELESS))
                 .authorizeHttpRequests(auth -> auth
                         .requestMatchers("/actuator/health", "/actuator/info").permitAll()
-                        .requestMatchers("/ws/tracking/positions/**").permitAll() // WebSocket auth via token
+                        .requestMatchers("/ws/tracking/positions/**").permitAll()
                         .anyRequest().permitAll()
                 )
                 .build();
