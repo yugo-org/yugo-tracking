@@ -8,6 +8,9 @@ import com.yugo.tracking.repository.BusAssignmentRepository;
 import com.yugo.tracking.repository.TrackingPositionRepository;
 import com.yugo.tracking.service.BaselineAggregationService;
 import com.yugo.tracking.service.SegmentDetectionService;
+import io.swagger.v3.oas.annotations.Operation;
+import io.swagger.v3.oas.annotations.security.SecurityRequirement;
+import io.swagger.v3.oas.annotations.tags.Tag;
 import lombok.RequiredArgsConstructor;
 import lombok.extern.slf4j.Slf4j;
 import org.springframework.http.HttpStatus;
@@ -23,6 +26,7 @@ import java.util.UUID;
 @RequestMapping("/api/v1/tracking")
 @RequiredArgsConstructor
 @Slf4j
+@Tag(name = "Tracking", description = "Bus position tracking. Public read endpoints and admin bus assignment.")
 public class TrackingController {
 
     private final BaselineAggregationService aggregationService;
@@ -35,6 +39,7 @@ public class TrackingController {
      * Returns average speed/duration for a segment in the last N minutes.
      */
     @GetMapping("/segment/stats")
+    @Operation(hidden = true)
     public ResponseEntity<SegmentStatsResponse> getSegmentStats(
             @RequestParam UUID routeId,
             @RequestParam UUID fromStopId,
@@ -51,6 +56,7 @@ public class TrackingController {
      * Returns all segment averages grouped by hour/day with enough samples.
      */
     @GetMapping("/segment/baselines")
+    @Operation(hidden = true)
     public List<SegmentBaselineResponse> getBaselines() {
         return aggregationService.computeBaselines();
     }
@@ -60,13 +66,14 @@ public class TrackingController {
      * Returns last known position of each bus on the route.
      */
     @GetMapping("/buses/{routeId}/positions")
+    @Operation(summary = "Get bus positions on route", description = "Returns last known position of each bus on a route in the past 10 minutes. Public.")
     public List<TrackingPosition> getBusPositions(@PathVariable UUID routeId) {
         return positionRepo.findLatestPositionsByRoute(routeId,
                 Instant.now().minus(10, ChronoUnit.MINUTES));
     }
 
-    /** Admin: assign a bus to a route */
     @PostMapping("/admin/buses/{busId}/assign")
+    @Operation(summary = "Assign bus to route", description = "Links a bus to a route so its GPS positions are tracked under that route. ADMIN only.", security = @SecurityRequirement(name = "bearerAuth"))
     public ResponseEntity<Void> assignBus(
             @PathVariable String busId,
             @RequestParam UUID routeId,
@@ -79,8 +86,8 @@ public class TrackingController {
         return ResponseEntity.ok().build();
     }
 
-    /** Admin: clear segment detection state for a bus (e.g., after service break) */
     @DeleteMapping("/admin/buses/{busId}/state")
+    @Operation(summary = "Clear bus tracking state", description = "Resets segment detection state for a bus — use after a break or route change. ADMIN only.", security = @SecurityRequirement(name = "bearerAuth"))
     public ResponseEntity<Void> clearBusState(
             @PathVariable String busId,
             @RequestHeader("X-User-Role") String role) {
