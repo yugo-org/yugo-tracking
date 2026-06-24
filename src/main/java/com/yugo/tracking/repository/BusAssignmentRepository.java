@@ -20,4 +20,7 @@ public interface BusAssignmentRepository extends JpaRepository<BusAssignment, St
     @Transactional
     @Query("UPDATE BusAssignment a SET a.active = false WHERE a.busId = :busId")
     void deactivateAll(@Param("busId") String busId);
+
+    @Query("SELECT a FROM BusAssignment a WHERE a.active = true")
+    java.util.List<BusAssignment> findAllActive();
 }

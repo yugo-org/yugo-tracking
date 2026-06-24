@@ -86,6 +86,36 @@ public class TrackingController {
         return ResponseEntity.ok().build();
     }
 
+    @GetMapping("/admin/buses")
+    @Operation(summary = "Fleet status", description = "Returns all active buses with their last known position and staleness. ADMIN only.", security = @SecurityRequirement(name = "bearerAuth"))
+    public ResponseEntity<List<java.util.Map<String, Object>>> getFleetStatus(
+            @RequestHeader("X-User-Role") String role) {
+        if (!"ADMIN".equals(role)) return ResponseEntity.status(HttpStatus.FORBIDDEN).build();
+
+        List<BusAssignment> active = assignmentRepo.findAllActive();
+        Instant freshSince = Instant.now().minus(10, ChronoUnit.MINUTES);
+
+        List<java.util.Map<String, Object>> fleet = active.stream().map(bus -> {
+            var pos = positionRepo.findLatestByBusId(bus.getBusId());
+            java.util.Map<String, Object> entry = new java.util.LinkedHashMap<>();
+            entry.put("busId", bus.getBusId());
+            entry.put("routeId", bus.getRouteId());
+            entry.put("assignedAt", bus.getAssignedAt());
+            pos.ifPresentOrElse(p -> {
+                entry.put("lat", p.getLocation() != null ? p.getLocation().getY() : null);
+                entry.put("lon", p.getLocation() != null ? p.getLocation().getX() : null);
+                entry.put("lastSeen", p.getObservedAt());
+                entry.put("online", p.getObservedAt().isAfter(freshSince));
+            }, () -> {
+                entry.put("lastSeen", null);
+                entry.put("online", false);
+            });
+            return entry;
+        }).toList();
+
+        return ResponseEntity.ok(fleet);
+    }
+
     @DeleteMapping("/admin/buses/{busId}/state")
     @Operation(summary = "Clear bus tracking state", description = "Resets segment detection state for a bus — use after a break or route change. ADMIN only.", security = @SecurityRequirement(name = "bearerAuth"))
     public ResponseEntity<Void> clearBusState(
