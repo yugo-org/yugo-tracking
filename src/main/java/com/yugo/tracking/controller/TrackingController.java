@@ -1,5 +1,7 @@
 package com.yugo.tracking.controller;
 
+import com.yugo.tracking.dto.BusPositionDto;
+import com.yugo.tracking.dto.FleetStatusDto;
 import com.yugo.tracking.dto.SegmentBaselineResponse;
 import com.yugo.tracking.dto.SegmentStatsResponse;
 import com.yugo.tracking.model.BusAssignment;
@@ -15,6 +17,7 @@ import lombok.RequiredArgsConstructor;
 import lombok.extern.slf4j.Slf4j;
 import org.springframework.http.HttpStatus;
 import org.springframework.http.ResponseEntity;
+import org.springframework.security.access.prepost.PreAuthorize;
 import org.springframework.web.bind.annotation.*;
 
 import java.time.Instant;
@@ -26,7 +29,7 @@ import java.util.UUID;
 @RequestMapping("/api/v1/tracking")
 @RequiredArgsConstructor
 @Slf4j
-@Tag(name = "Tracking", description = "Bus position tracking. Public read endpoints and admin bus assignment.")
+@Tag(name = "Tracking", description = "Bus position tracking, fleet status, and segment stats.")
 public class TrackingController {
 
     private final BaselineAggregationService aggregationService;
@@ -34,10 +37,73 @@ public class TrackingController {
     private final BusAssignmentRepository assignmentRepo;
     private final SegmentDetectionService segmentDetector;
 
-    /**
-     * Tier 1 ETA — called by yugo-routing every journey request.
-     * Returns average speed/duration for a segment in the last N minutes.
-     */
+    // ── Public read endpoints ─────────────────────────────────────────────────
+
+    @GetMapping("/buses/{routeId}/positions")
+    @Operation(summary = "Bus positions on route",
+               description = "Last known position of each bus on a route in the past 10 minutes. Public.")
+    public List<BusPositionDto> getBusPositionsByRoute(@PathVariable UUID routeId) {
+        Instant freshSince = Instant.now().minus(10, ChronoUnit.MINUTES);
+        return positionRepo.findLatestPositionsByRoute(routeId, freshSince)
+                .stream().map(this::toPositionDto).toList();
+    }
+
+    @GetMapping("/buses/{busId}/position")
+    @Operation(summary = "Position of a specific bus",
+               description = "Last known GPS position for a bus by its ID. Returns 204 if no recent data.")
+    public ResponseEntity<BusPositionDto> getBusPosition(@PathVariable String busId) {
+        return positionRepo.findLatestByBusId(busId)
+                .map(p -> ResponseEntity.ok(toPositionDto(p)))
+                .orElse(ResponseEntity.noContent().build());
+    }
+
+    // ── Fleet management (ADMIN / ORG_OWNER) ─────────────────────────────────
+
+    @GetMapping("/buses")
+    @PreAuthorize("hasAnyRole('ADMIN','ORG_OWNER','ORG_MANAGER')")
+    @Operation(summary = "Fleet status",
+               description = "All active buses with last known position and online/offline status.",
+               security = @SecurityRequirement(name = "bearerAuth"))
+    public List<FleetStatusDto> getFleetStatus() {
+        Instant freshSince = Instant.now().minus(10, ChronoUnit.MINUTES);
+        return assignmentRepo.findAllActive().stream().map(bus -> {
+            var pos = positionRepo.findLatestByBusId(bus.getBusId());
+            return FleetStatusDto.builder()
+                    .busId(bus.getBusId())
+                    .routeId(bus.getRouteId())
+                    .assignedAt(bus.getAssignedAt())
+                    .lat(pos.map(p -> p.getLocation() != null ? p.getLocation().getY() : null).orElse(null))
+                    .lon(pos.map(p -> p.getLocation() != null ? p.getLocation().getX() : null).orElse(null))
+                    .lastSeen(pos.map(TrackingPosition::getObservedAt).orElse(null))
+                    .online(pos.map(p -> p.getObservedAt().isAfter(freshSince)).orElse(false))
+                    .build();
+        }).toList();
+    }
+
+    @PostMapping("/buses/{busId}/assign")
+    @PreAuthorize("hasAnyRole('ADMIN','ORG_OWNER')")
+    @Operation(summary = "Assign bus to route",
+               description = "Links a bus to a route so its GPS positions are tracked under that route.",
+               security = @SecurityRequirement(name = "bearerAuth"))
+    public ResponseEntity<Void> assignBus(@PathVariable String busId, @RequestParam UUID routeId) {
+        assignmentRepo.deactivateAll(busId);
+        assignmentRepo.save(BusAssignment.builder().busId(busId).routeId(routeId).active(true).build());
+        segmentDetector.clearStopCache();
+        return ResponseEntity.ok().build();
+    }
+
+    @DeleteMapping("/buses/{busId}/state")
+    @PreAuthorize("hasAnyRole('ADMIN','ORG_OWNER')")
+    @Operation(summary = "Clear bus tracking state",
+               description = "Resets segment detection state for a bus — use after a break or route change.",
+               security = @SecurityRequirement(name = "bearerAuth"))
+    public ResponseEntity<Void> clearBusState(@PathVariable String busId) {
+        segmentDetector.clearStateForBus(busId);
+        return ResponseEntity.ok().build();
+    }
+
+    // ── Internal (used by yugo-routing) ──────────────────────────────────────
+
     @GetMapping("/segment/stats")
     @Operation(hidden = true)
     public ResponseEntity<SegmentStatsResponse> getSegmentStats(
@@ -45,84 +111,23 @@ public class TrackingController {
             @RequestParam UUID fromStopId,
             @RequestParam UUID toStopId,
             @RequestParam(defaultValue = "30") int lastMinutes) {
-
         return aggregationService.getLiveStats(routeId, fromStopId, toStopId, lastMinutes)
                 .map(ResponseEntity::ok)
                 .orElse(ResponseEntity.noContent().build());
     }
 
-    /**
-     * Tier 2 baselines — called by yugo-routing's scheduled refresh every 10 min.
-     * Returns all segment averages grouped by hour/day with enough samples.
-     */
     @GetMapping("/segment/baselines")
     @Operation(hidden = true)
     public List<SegmentBaselineResponse> getBaselines() {
         return aggregationService.computeBaselines();
     }
 
-    /**
-     * Recent positions for a route — passenger app map view.
-     * Returns last known position of each bus on the route.
-     */
-    @GetMapping("/buses/{routeId}/positions")
-    @Operation(summary = "Get bus positions on route", description = "Returns last known position of each bus on a route in the past 10 minutes. Public.")
-    public List<TrackingPosition> getBusPositions(@PathVariable UUID routeId) {
-        return positionRepo.findLatestPositionsByRoute(routeId,
-                Instant.now().minus(10, ChronoUnit.MINUTES));
-    }
-
-    @PostMapping("/admin/buses/{busId}/assign")
-    @Operation(summary = "Assign bus to route", description = "Links a bus to a route so its GPS positions are tracked under that route. ADMIN only.", security = @SecurityRequirement(name = "bearerAuth"))
-    public ResponseEntity<Void> assignBus(
-            @PathVariable String busId,
-            @RequestParam UUID routeId,
-            @RequestHeader("X-User-Role") String role) {
-        if (!"ADMIN".equals(role)) return ResponseEntity.status(HttpStatus.FORBIDDEN).build();
-        assignmentRepo.deactivateAll(busId);
-        assignmentRepo.save(BusAssignment.builder()
-                .busId(busId).routeId(routeId).active(true).build());
-        segmentDetector.clearStopCache(); // force reload for new route
-        return ResponseEntity.ok().build();
-    }
-
-    @GetMapping("/admin/buses")
-    @Operation(summary = "Fleet status", description = "Returns all active buses with their last known position and staleness. ADMIN only.", security = @SecurityRequirement(name = "bearerAuth"))
-    public ResponseEntity<List<java.util.Map<String, Object>>> getFleetStatus(
-            @RequestHeader("X-User-Role") String role) {
-        if (!"ADMIN".equals(role)) return ResponseEntity.status(HttpStatus.FORBIDDEN).build();
-
-        List<BusAssignment> active = assignmentRepo.findAllActive();
-        Instant freshSince = Instant.now().minus(10, ChronoUnit.MINUTES);
-
-        List<java.util.Map<String, Object>> fleet = active.stream().map(bus -> {
-            var pos = positionRepo.findLatestByBusId(bus.getBusId());
-            java.util.Map<String, Object> entry = new java.util.LinkedHashMap<>();
-            entry.put("busId", bus.getBusId());
-            entry.put("routeId", bus.getRouteId());
-            entry.put("assignedAt", bus.getAssignedAt());
-            pos.ifPresentOrElse(p -> {
-                entry.put("lat", p.getLocation() != null ? p.getLocation().getY() : null);
-                entry.put("lon", p.getLocation() != null ? p.getLocation().getX() : null);
-                entry.put("lastSeen", p.getObservedAt());
-                entry.put("online", p.getObservedAt().isAfter(freshSince));
-            }, () -> {
-                entry.put("lastSeen", null);
-                entry.put("online", false);
-            });
-            return entry;
-        }).toList();
-
-        return ResponseEntity.ok(fleet);
-    }
-
-    @DeleteMapping("/admin/buses/{busId}/state")
-    @Operation(summary = "Clear bus tracking state", description = "Resets segment detection state for a bus — use after a break or route change. ADMIN only.", security = @SecurityRequirement(name = "bearerAuth"))
-    public ResponseEntity<Void> clearBusState(
-            @PathVariable String busId,
-            @RequestHeader("X-User-Role") String role) {
-        if (!"ADMIN".equals(role)) return ResponseEntity.status(HttpStatus.FORBIDDEN).build();
-        segmentDetector.clearStateForBus(busId);
-        return ResponseEntity.ok().build();
+    private BusPositionDto toPositionDto(TrackingPosition p) {
+        return BusPositionDto.builder()
+                .busId(p.getBusId())
+                .lat(p.getLocation() != null ? p.getLocation().getY() : null)
+                .lon(p.getLocation() != null ? p.getLocation().getX() : null)
+                .observedAt(p.getObservedAt())
+                .build();
     }
 }
