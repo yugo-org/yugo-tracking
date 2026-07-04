@@ -36,6 +36,26 @@ public class TrackingController {
     private final TrackingPositionRepository positionRepo;
     private final BusAssignmentRepository assignmentRepo;
     private final SegmentDetectionService segmentDetector;
+    private final com.yugo.tracking.service.PositionService positionService;
+
+    // ── Position ingest (operator app, HTTP alternative to MQTT) ──────────────
+
+    @PostMapping("/positions")
+    @Operation(summary = "Report a live position",
+               description = "An on-route vehicle (operator app) posts its GPS. Feeds the same store "
+                       + "as the MQTT ingest so the bus appears on live maps. busId = the vehicle id.")
+    public ResponseEntity<Void> reportPosition(
+            @org.springframework.web.bind.annotation.RequestBody
+            com.yugo.tracking.dto.MqttPositionPayload payload) {
+        if (payload.getBusId() == null || payload.getBusId().isBlank()) {
+            return ResponseEntity.badRequest().build();
+        }
+        if (payload.getTs() == null || payload.getTs().isBlank()) {
+            payload.setTs(java.time.OffsetDateTime.now().toString());
+        }
+        positionService.handlePosition(payload);
+        return ResponseEntity.accepted().build();
+    }
 
     // ── Public read endpoints ─────────────────────────────────────────────────
 
