@@ -12,6 +12,6 @@ import java.util.UUID;
 public interface RouteServiceClient {
 
     // Returns all stops with lat/lon for a given route — cached on startup
-    @GetMapping("/api/stops/by-route/{routeId}")
+    @GetMapping("/api/v1/routes/{routeId}/stops")
     List<StopDetailDto> getStopsForRoute(@PathVariable UUID routeId);
 }
