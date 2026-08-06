@@ -40,13 +40,22 @@ public class TrackingController {
 
     // ── Position ingest (operator app, HTTP alternative to MQTT) ──────────────
 
+    @org.springframework.beans.factory.annotation.Value("${yugo.tracking.device-key:}")
+    private String deviceKey;
+
     @PostMapping("/positions")
     @Operation(summary = "Report a live position",
-               description = "An on-route vehicle (operator app) posts its GPS. Feeds the same store "
-                       + "as the MQTT ingest so the bus appears on live maps. busId = the vehicle id.")
+               description = "A GPS device / on-route vehicle posts its position over HTTP. Feeds the same "
+                       + "store as the MQTT ingest so the bus appears on live maps. busId = the vehicle id. "
+                       + "Requires header X-Device-Key when a device key is configured.")
     public ResponseEntity<Void> reportPosition(
+            @org.springframework.web.bind.annotation.RequestHeader(value = "X-Device-Key", required = false)
+            String providedKey,
             @org.springframework.web.bind.annotation.RequestBody
             com.yugo.tracking.dto.MqttPositionPayload payload) {
+        if (deviceKey != null && !deviceKey.isBlank() && !deviceKey.equals(providedKey)) {
+            return ResponseEntity.status(HttpStatus.UNAUTHORIZED).build();
+        }
         if (payload.getBusId() == null || payload.getBusId().isBlank()) {
             return ResponseEntity.badRequest().build();
         }
@@ -85,6 +94,19 @@ public class TrackingController {
                description = "All active buses with last known position and online/offline status.",
                security = @SecurityRequirement(name = "bearerAuth"))
     public List<FleetStatusDto> getFleetStatus() {
+        return activeFleet();
+    }
+
+    @GetMapping("/positions")
+    @Operation(summary = "All live bus positions",
+               description = "Latest position + online status of every active bus. Available to any "
+                       + "authenticated user for live maps (passenger + admin).",
+               security = @SecurityRequirement(name = "bearerAuth"))
+    public List<FleetStatusDto> getAllPositions() {
+        return activeFleet();
+    }
+
+    private List<FleetStatusDto> activeFleet() {
         Instant freshSince = Instant.now().minus(10, ChronoUnit.MINUTES);
         return assignmentRepo.findAllActive().stream().map(bus -> {
             var pos = positionRepo.findLatestByBusId(bus.getBusId());

@@ -59,8 +59,15 @@ public class PositionService {
 
         positionRepo.save(position);
 
-        // Run segment detection with this new position
-        segmentDetector.onPosition(payload.getBusId(), routeId, position);
+        // Segment detection is best-effort: a route-stops fetch failure (e.g. the bus is
+        // assigned to a stale/removed route) must not fail the position ingest or block the
+        // live-map broadcast. The raw position is already saved above.
+        try {
+            segmentDetector.onPosition(payload.getBusId(), routeId, position);
+        } catch (Exception e) {
+            log.warn("Segment detection skipped for bus {} route {}: {}",
+                    payload.getBusId(), routeId, e.getMessage());
+        }
 
         // Broadcast to WebSocket subscribers
         broadcaster.broadcast(routeId, LivePositionMessage.builder()
