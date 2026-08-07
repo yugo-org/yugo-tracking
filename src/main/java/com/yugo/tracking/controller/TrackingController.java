@@ -105,9 +105,10 @@ public class TrackingController {
             @RequestBody com.yugo.tracking.dto.DeviceUpsertRequest req) {
         BusAssignment a = assignmentRepo.findById(busId).orElse(null);
         if (a == null) return ResponseEntity.notFound().build();
-        if (req.routeId() != null) a.setRouteId(req.routeId());
-        if (req.vehicleId() != null) a.setVehicleId(req.vehicleId());
-        if (req.deviceName() != null) a.setDeviceName(req.deviceName());
+        // vehicleId is nullable, so null here clears the link (callers send full state).
+        a.setVehicleId(req.vehicleId());
+        a.setDeviceName(req.deviceName());
+        if (req.routeId() != null) a.setRouteId(req.routeId()); // route is NOT NULL — never clear
         if (req.active() != null) a.setActive(req.active());
         BusAssignment saved = assignmentRepo.save(a);
         return ResponseEntity.ok(toDeviceDto(saved, Instant.now().minus(2, ChronoUnit.MINUTES)));
