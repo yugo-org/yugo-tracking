@@ -21,6 +21,14 @@ public class BusAssignment {
     @Column(name = "route_id", nullable = false)
     private UUID routeId;
 
+    /** The fleet vehicle this GPS device is mounted on (1:1), if assigned. */
+    @Column(name = "vehicle_id")
+    private UUID vehicleId;
+
+    /** Human-friendly device label. */
+    @Column(name = "device_name")
+    private String deviceName;
+
     @Column(name = "assigned_at")
     private Instant assignedAt;
 

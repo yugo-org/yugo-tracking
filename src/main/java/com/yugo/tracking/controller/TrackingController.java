@@ -66,6 +66,68 @@ public class TrackingController {
         return ResponseEntity.accepted().build();
     }
 
+    // ── GPS device management (list + assign device -> vehicle/route) ──────────
+
+    @GetMapping("/devices")
+    @Operation(summary = "List GPS devices",
+               description = "Each tracking device (busId) with its vehicle/route link, active flag and last-seen.",
+               security = @SecurityRequirement(name = "bearerAuth"))
+    @PreAuthorize("hasAnyRole('ADMIN','ORG_OWNER','ORG_MANAGER')")
+    public List<com.yugo.tracking.dto.DeviceDto> listDevices() {
+        Instant onlineSince = Instant.now().minus(2, ChronoUnit.MINUTES);
+        return assignmentRepo.findAll().stream().map(a -> toDeviceDto(a, onlineSince)).toList();
+    }
+
+    @PostMapping("/devices")
+    @Operation(summary = "Register a GPS device", security = @SecurityRequirement(name = "bearerAuth"))
+    @PreAuthorize("hasAnyRole('ADMIN','ORG_OWNER','ORG_MANAGER')")
+    public ResponseEntity<com.yugo.tracking.dto.DeviceDto> registerDevice(
+            @RequestBody com.yugo.tracking.dto.DeviceUpsertRequest req) {
+        if (req.busId() == null || req.busId().isBlank()) {
+            return ResponseEntity.badRequest().build();
+        }
+        BusAssignment a = assignmentRepo.findById(req.busId()).orElseGet(BusAssignment::new);
+        a.setBusId(req.busId());
+        if (req.routeId() != null) a.setRouteId(req.routeId());
+        if (req.vehicleId() != null) a.setVehicleId(req.vehicleId());
+        if (req.deviceName() != null) a.setDeviceName(req.deviceName());
+        a.setActive(req.active() == null || req.active());
+        BusAssignment saved = assignmentRepo.save(a);
+        return ResponseEntity.status(HttpStatus.CREATED)
+                .body(toDeviceDto(saved, Instant.now().minus(2, ChronoUnit.MINUTES)));
+    }
+
+    @PatchMapping("/devices/{busId}")
+    @Operation(summary = "Update / assign a GPS device", security = @SecurityRequirement(name = "bearerAuth"))
+    @PreAuthorize("hasAnyRole('ADMIN','ORG_OWNER','ORG_MANAGER')")
+    public ResponseEntity<com.yugo.tracking.dto.DeviceDto> updateDevice(
+            @PathVariable String busId,
+            @RequestBody com.yugo.tracking.dto.DeviceUpsertRequest req) {
+        BusAssignment a = assignmentRepo.findById(busId).orElse(null);
+        if (a == null) return ResponseEntity.notFound().build();
+        if (req.routeId() != null) a.setRouteId(req.routeId());
+        if (req.vehicleId() != null) a.setVehicleId(req.vehicleId());
+        if (req.deviceName() != null) a.setDeviceName(req.deviceName());
+        if (req.active() != null) a.setActive(req.active());
+        BusAssignment saved = assignmentRepo.save(a);
+        return ResponseEntity.ok(toDeviceDto(saved, Instant.now().minus(2, ChronoUnit.MINUTES)));
+    }
+
+    private com.yugo.tracking.dto.DeviceDto toDeviceDto(BusAssignment a, Instant onlineSince) {
+        Instant lastSeen = positionRepo.findLatestByBusId(a.getBusId())
+                .map(TrackingPosition::getObservedAt).orElse(null);
+        boolean online = lastSeen != null && lastSeen.isAfter(onlineSince);
+        return com.yugo.tracking.dto.DeviceDto.builder()
+                .busId(a.getBusId())
+                .deviceName(a.getDeviceName())
+                .routeId(a.getRouteId())
+                .vehicleId(a.getVehicleId())
+                .active(a.isActive())
+                .lastSeenAt(lastSeen)
+                .online(online)
+                .build();
+    }
+
     // ── Public read endpoints ─────────────────────────────────────────────────
 
     @GetMapping("/buses/{routeId}/positions")
