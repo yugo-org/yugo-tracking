@@ -38,6 +38,10 @@ public interface TrackingPositionRepository extends JpaRepository<TrackingPositi
         """)
     java.util.Optional<TrackingPosition> findLatestByBusId(@Param("busId") String busId);
 
+    /** Position history for one device, newest first. */
+    org.springframework.data.domain.Page<TrackingPosition> findByBusIdOrderByObservedAtDesc(
+            String busId, org.springframework.data.domain.Pageable pageable);
+
     // Mark positions older than threshold as stale
     @Query("""
         UPDATE TrackingPosition p SET p.stale = true

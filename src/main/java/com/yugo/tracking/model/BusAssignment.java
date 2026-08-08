@@ -18,7 +18,8 @@ public class BusAssignment {
     @Column(name = "bus_id")
     private String busId;
 
-    @Column(name = "route_id", nullable = false)
+    /** The route this device currently serves. Null until someone assigns one. */
+    @Column(name = "route_id")
     private UUID routeId;
 
     /** The fleet vehicle this GPS device is mounted on (1:1), if assigned. */

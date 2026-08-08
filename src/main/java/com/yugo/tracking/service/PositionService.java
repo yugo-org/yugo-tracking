@@ -41,6 +41,9 @@ public class PositionService {
             return;
         }
 
+        // A device may be registered before anyone decides which route it runs. Its
+        // positions are still worth storing and showing on the map; only the
+        // route-dependent work below has to be skipped.
         UUID routeId = assignment.get().getRouteId();
         Instant observedAt = Instant.parse(payload.getTs());
         Point location = geometryFactory.createPoint(
@@ -57,7 +60,22 @@ public class PositionService {
                 .satellites(payload.getSats())
                 .build();
 
-        positionRepo.save(position);
+        try {
+            positionRepo.save(position);
+        } catch (org.springframework.dao.DataIntegrityViolationException dup) {
+            // (bus_id, observed_at) is unique. A device retrying after a timeout resends the
+            // same fix, which is the same fact we already stored — accept it and move on
+            // rather than failing an ingest the device cannot do anything about.
+            log.debug("Duplicate position for bus {} at {} — already stored",
+                    payload.getBusId(), observedAt);
+            return;
+        }
+
+        if (routeId == null) {
+            log.debug("Bus {} has no route assigned — stored position, skipping segment detection",
+                    payload.getBusId());
+            return;
+        }
 
         // Segment detection is best-effort: a route-stops fetch failure (e.g. the bus is
         // assigned to a stale/removed route) must not fail the position ingest or block the

@@ -105,13 +105,46 @@ public class TrackingController {
             @RequestBody com.yugo.tracking.dto.DeviceUpsertRequest req) {
         BusAssignment a = assignmentRepo.findById(busId).orElse(null);
         if (a == null) return ResponseEntity.notFound().build();
-        // vehicleId is nullable, so null here clears the link (callers send full state).
+        // Callers send full state, so a null field here means "clear it", not "leave it".
         a.setVehicleId(req.vehicleId());
         a.setDeviceName(req.deviceName());
-        if (req.routeId() != null) a.setRouteId(req.routeId()); // route is NOT NULL — never clear
+        a.setRouteId(req.routeId());
         if (req.active() != null) a.setActive(req.active());
         BusAssignment saved = assignmentRepo.save(a);
         return ResponseEntity.ok(toDeviceDto(saved, Instant.now().minus(2, ChronoUnit.MINUTES)));
+    }
+
+    @GetMapping("/devices/{busId}")
+    @Operation(summary = "Get one GPS device", security = @SecurityRequirement(name = "bearerAuth"))
+    @PreAuthorize("hasAnyRole('ADMIN','ORG_OWNER','ORG_MANAGER')")
+    public ResponseEntity<com.yugo.tracking.dto.DeviceDto> getDevice(@PathVariable String busId) {
+        return assignmentRepo.findById(busId)
+                .map(a -> ResponseEntity.ok(toDeviceDto(a, Instant.now().minus(2, ChronoUnit.MINUTES))))
+                .orElseGet(() -> ResponseEntity.notFound().build());
+    }
+
+    @GetMapping("/devices/{busId}/positions")
+    @Operation(summary = "Position history for a device",
+               description = "Every position this device has reported, newest first, paginated.",
+               security = @SecurityRequirement(name = "bearerAuth"))
+    @PreAuthorize("hasAnyRole('ADMIN','ORG_OWNER','ORG_MANAGER')")
+    public org.springframework.data.domain.Page<com.yugo.tracking.dto.DevicePositionDto> getDevicePositions(
+            @PathVariable String busId,
+            @RequestParam(defaultValue = "0") int page,
+            @RequestParam(defaultValue = "25") int size) {
+        var pageable = org.springframework.data.domain.PageRequest.of(page, Math.min(size, 200));
+        return positionRepo.findByBusIdOrderByObservedAtDesc(busId, pageable)
+                .map(p -> com.yugo.tracking.dto.DevicePositionDto.builder()
+                        .id(p.getId())
+                        .observedAt(p.getObservedAt())
+                        .lat(p.getLocation().getY())
+                        .lon(p.getLocation().getX())
+                        .speedMps(p.getSpeedMps())
+                        .headingDeg(p.getHeadingDeg())
+                        .hdop(p.getHdop())
+                        .satellites(p.getSatellites())
+                        .stale(p.isStale())
+                        .build());
     }
 
     private com.yugo.tracking.dto.DeviceDto toDeviceDto(BusAssignment a, Instant onlineSince) {
@@ -145,6 +178,18 @@ public class TrackingController {
                description = "Last known GPS position for a bus by its ID. Returns 204 if no recent data.")
     public ResponseEntity<BusPositionDto> getBusPosition(@PathVariable String busId) {
         return positionRepo.findLatestByBusId(busId)
+                .map(p -> ResponseEntity.ok(toPositionDto(p)))
+                .orElse(ResponseEntity.noContent().build());
+    }
+
+    @GetMapping("/vehicles/{vehicleId}/position")
+    @Operation(summary = "Position of the device on a vehicle",
+               description = "Last known GPS position for the tracker mounted on a fleet vehicle. "
+                           + "Operators know their vehicle, not which tracker is bolted to it, so "
+                           + "this resolves the device for them. Returns 204 if no device or no fix.")
+    public ResponseEntity<BusPositionDto> getVehiclePosition(@PathVariable UUID vehicleId) {
+        return assignmentRepo.findActiveByVehicleId(vehicleId)
+                .flatMap(a -> positionRepo.findLatestByBusId(a.getBusId()))
                 .map(p -> ResponseEntity.ok(toPositionDto(p)))
                 .orElse(ResponseEntity.noContent().build());
     }
