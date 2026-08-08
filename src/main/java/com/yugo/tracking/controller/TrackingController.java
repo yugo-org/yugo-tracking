@@ -188,10 +188,14 @@ public class TrackingController {
                            + "Operators know their vehicle, not which tracker is bolted to it, so "
                            + "this resolves the device for them. Returns 204 if no device or no fix.")
     public ResponseEntity<BusPositionDto> getVehiclePosition(@PathVariable UUID vehicleId) {
-        return assignmentRepo.findActiveByVehicleId(vehicleId)
-                .flatMap(a -> positionRepo.findLatestByBusId(a.getBusId()))
+        // More than one device can be linked to a vehicle, so answer with the freshest fix
+        // among them rather than failing on the ambiguity.
+        return assignmentRepo.findActiveByVehicleId(vehicleId).stream()
+                .map(a -> positionRepo.findLatestByBusId(a.getBusId()))
+                .flatMap(java.util.Optional::stream)
+                .max(java.util.Comparator.comparing(TrackingPosition::getObservedAt))
                 .map(p -> ResponseEntity.ok(toPositionDto(p)))
-                .orElse(ResponseEntity.noContent().build());
+                .orElseGet(() -> ResponseEntity.noContent().build());
     }
 
     // ── Fleet management (ADMIN / ORG_OWNER) ─────────────────────────────────
