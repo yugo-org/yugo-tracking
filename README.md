@@ -10,6 +10,8 @@ Live bus positions over MQTT and WebSocket.
 
 `yugo-tracking` ingests GPS fixes from [yugo-tracker-firmware](https://github.com/yugo-org/yugo-tracker-firmware) devices or [yugo-simulator](https://github.com/yugo-org/yugo-simulator), stores them, pushes them to live maps, and records how long buses take between stops. [yugo-journey-planner](https://github.com/yugo-org/yugo-journey-planner) uses those segment times for ETAs.
 
+[Yugo overview](https://github.com/yugo-org) · [Architecture](https://github.com/yugo-org#architecture) · [Run the platform](https://github.com/yugo-org/yugo-infra)
+
 ## Architecture
 
 ```mermaid
